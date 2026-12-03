@@ -43,6 +43,15 @@ class Registrador
             if ($exp && $actualizado->lt($exp->actualizado_en_fuente)) {
                 return self::SIN_CAMBIOS;
             }
+            // Si ya guardamos una versión más reciente de la misma entrada (por ejemplo, ya sin
+            // este lote), esta foto antigua no puede crear ni reactivar lotes.
+            $masNueva = Expediente::query()
+                ->where('id_original', $r['id_original'])
+                ->where('actualizado_en_fuente', '>', $actualizado->utc()->format('Y-m-d H:i:s.uP'))
+                ->exists();
+            if ($masNueva) {
+                return self::SIN_CAMBIOS;
+            }
             // Una anulación posterior manda: solo una actualización más reciente la revierte.
             if ($exp?->anulado_at && $actualizado->lte($exp->anulado_at)) {
                 return self::SIN_CAMBIOS;

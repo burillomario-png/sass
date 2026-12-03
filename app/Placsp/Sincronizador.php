@@ -101,7 +101,9 @@ class Sincronizador
                     break;
                 }
 
-                $url = $pagina->siguiente === null ? null : $this->siguienteUrl($pagina->siguiente, $url);
+                $efectiva = $this->cliente->urlEfectiva ?? $url;
+                $visitadas[$efectiva] = true;
+                $url = $pagina->siguiente === null ? null : $this->siguienteUrl($pagina->siguiente, $efectiva);
                 if ($url !== null && isset($visitadas[$url])) {
                     throw new FuenteNoDisponible("Paginación circular: {$url} ya se había leído; el avance no se mueve.");
                 }
@@ -118,12 +120,19 @@ class Sincronizador
             // Avance y estado de la ejecución se guardan juntos. El avance solo crece:
             // se relee bajo bloqueo por si otro proceso lo movió mientras tanto.
             DB::transaction(function () use ($sync, $contadores, $masReciente, $ventanaCubierta, $puedeAvanzar) {
-                $actual = SincronizacionAvance::where('fuente', self::FUENTE)->lockForUpdate()->first();
-                $nuevoAvance = $actual ? CarbonImmutable::parse($actual->ultimo_avance) : null;
-                if ($ventanaCubierta && $puedeAvanzar && $masReciente && (! $nuevoAvance || $masReciente->gt($nuevoAvance))) {
-                    $nuevoAvance = $masReciente;
-                    SincronizacionAvance::updateOrCreate(['fuente' => self::FUENTE], ['ultimo_avance' => $nuevoAvance]);
+                if ($ventanaCubierta && $puedeAvanzar && $masReciente) {
+                    // Upsert condicional: crea la fila o la adelanta, nunca la retrasa
+                    // (también si dos primeras ejecuciones compiten por crearla).
+                    $ts = $masReciente->utc()->format('Y-m-d H:i:s.uP');
+                    DB::statement(
+                        'insert into sincronizacion_avances (fuente, ultimo_avance, created_at, updated_at) values (?, ?, now(), now())
+                         on conflict (fuente) do update set ultimo_avance = excluded.ultimo_avance, updated_at = now()
+                         where sincronizacion_avances.ultimo_avance < excluded.ultimo_avance',
+                        [self::FUENTE, $ts]
+                    );
                 }
+                $actual = SincronizacionAvance::where('fuente', self::FUENTE)->first();
+                $nuevoAvance = $actual ? CarbonImmutable::parse($actual->ultimo_avance) : null;
 
                 $sync->update($contadores + [
                     'estado' => 'ok',

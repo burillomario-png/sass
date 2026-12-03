@@ -495,6 +495,54 @@ class SincronizarLicitacionesTest extends TestCase
         $this->assertTrue(SincronizacionAvance::sole()->ultimo_avance->lte(now()));
     }
 
+    public function test_tras_una_redireccion_el_next_se_resuelve_contra_la_url_final(): void
+    {
+        $nueva = 'https://contrataciondelsectorpublico.gob.es/nuevo/feed.atom';
+        $this->respuestas = [
+            FeedPlacsp::URL => ['', 301, ['Location' => '/nuevo/feed.atom']],
+            $nueva => [FeedPlacsp::pagina([FeedPlacsp::reus()], '?pagina=2'), 200],
+            $nueva.'?pagina=2' => [FeedPlacsp::pagina([FeedPlacsp::barcelona()]), 200],
+        ];
+
+        $this->artisan('licitaciones:sincronizar', ['--sin-avisos' => true])->assertSuccessful();
+
+        $this->assertSame(2, Expediente::count());
+    }
+
+    public function test_el_avance_nunca_retrocede(): void
+    {
+        $posterior = Carbon::parse('2026-12-03 07:00:00', 'Europe/Madrid');
+        SincronizacionAvance::create(['fuente' => 'placsp_perfiles', 'ultimo_avance' => $posterior]);
+        $this->feed();
+
+        $this->artisan('licitaciones:sincronizar', ['--desde' => '2026-11-25', '--sin-avisos' => true])->assertSuccessful();
+
+        $this->assertEquals($posterior, SincronizacionAvance::sole()->ultimo_avance);
+    }
+
+    public function test_una_foto_antigua_de_la_entrada_no_crea_lotes_ya_retirados(): void
+    {
+        $base = [
+            'id' => '30000003', 'numero' => '2026/00088S', 'organo' => 'IMSERSO Cádiz', 'id_plataforma' => '10000370040801',
+            'titulo' => 'Lotes', 'cierre' => '2026-12-15 09:00:00', 'publicaciones' => ['2026-11-30'],
+        ];
+        $p2 = 'https://contrataciondelestado.es/sindicacion/sindicacion_643/p2.atom';
+        $this->respuestas = [
+            FeedPlacsp::URL => [FeedPlacsp::pagina([
+                FeedPlacsp::entrada($base + ['updated' => '2026-12-03T07:00:00.000+01:00', 'sin_iva' => '3000.00', 'con_iva' => '3630.00']),
+            ], $p2), 200],
+            $p2 => [FeedPlacsp::pagina([
+                FeedPlacsp::entrada($base + ['updated' => '2026-12-02T07:00:00.000+01:00', 'lotes' => [
+                    ['id' => '2', 'titulo' => 'B', 'sin_iva' => '2000.00', 'con_iva' => '2420.00'],
+                ]]),
+            ]), 200],
+        ];
+
+        $this->artisan('licitaciones:sincronizar', ['--sin-avisos' => true])->assertSuccessful();
+
+        $this->assertSame([''], Expediente::pluck('lote')->all());
+    }
+
     public function test_el_scheduler_lanza_la_sincronizacion_cada_dia(): void
     {
         $this->artisan('schedule:list')

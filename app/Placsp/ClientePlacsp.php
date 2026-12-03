@@ -10,8 +10,12 @@ use Illuminate\Support\Facades\Http;
 /** Descarga páginas del feed. Cualquier fallo se convierte en FuenteNoDisponible. */
 class ClientePlacsp
 {
+    /** URL efectiva de la última descarga (tras redirecciones), base para resolver enlaces relativos. */
+    public ?string $urlEfectiva = null;
+
     public function descargar(string $url): string
     {
+        $this->urlEfectiva = $url;
         // Ficheros locales (recargas manuales o pruebas con un volcado del feed).
         if (! preg_match('#^https?://#i', $url)) {
             $contenido = is_readable($url) ? file_get_contents($url) : false;
@@ -47,6 +51,7 @@ class ClientePlacsp
             }
             $url = (string) UriResolver::resolve(new Uri($url), new Uri($resp->header('Location')));
         }
+        $this->urlEfectiva = $url;
 
         if ($resp->status() !== 200) {
             throw new FuenteNoDisponible("La PLACSP respondió HTTP {$resp->status()} para {$url}");
@@ -63,6 +68,11 @@ class ClientePlacsp
     /** Solo https y hosts de la PLACSP (config licitaciones.placsp.hosts_permitidos). */
     public function permitida(string $url): bool
     {
+        // URLs ambiguas (barras invertidas, credenciales, espacios o caracteres de control) se
+        // rechazan: un navegador podría interpretar otro host distinto del que ve parse_url().
+        if (preg_match('/[\\\\\s\x00-\x1f\x7f]/', $url) || parse_url($url, PHP_URL_USER) !== null || parse_url($url, PHP_URL_PASS) !== null || str_contains((string) parse_url($url, PHP_URL_HOST), '@')) {
+            return false;
+        }
         $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
         $host = strtolower((string) parse_url($url, PHP_URL_HOST));
 
