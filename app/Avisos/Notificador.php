@@ -94,9 +94,11 @@ class Notificador
             ->whereHas('expediente', fn ($q) => $q->whereNull('anulado_at')
                 ->where('estado', 'PUB')
                 ->where(fn ($q) => $q->whereNull('fecha_cierre')->orWhere('fecha_cierre', '>', now())))
-            ->with(['expediente.organo', 'cliente'])
+            ->with(['expediente.organo', 'cliente.filtros' => fn ($q) => $q->where('activo', true)])
             ->orderBy('id')
             ->get()
+            // El expediente debe seguir cumpliendo algún filtro activo del cliente (pudo cambiar).
+            ->filter(fn (Aviso $a) => $a->cliente->filtros->contains(fn ($f) => $f->cumple($a->expediente)))
             ->groupBy('cliente_id');
 
         foreach ($porCliente as $avisos) {

@@ -5,6 +5,7 @@ namespace App\Placsp;
 use App\Models\Expediente;
 use App\Models\Organo;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -70,7 +71,8 @@ class Registrador
             ];
             $hash = hash('sha256', json_encode($datos, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
 
-            if ($exp && $exp->hash === $hash) {
+            // Un registro anulado que reaparece (aunque sea idéntico) pasa por la ruta normal y se reactiva.
+            if ($exp && $exp->hash === $hash && $exp->anulado_at === null) {
                 if ($actualizado->gt($exp->actualizado_en_fuente)) {
                     $exp->forceFill(['actualizado_en_fuente' => $actualizado])->saveQuietly();
                 }
@@ -120,13 +122,11 @@ class Registrador
     /** Marca como anulados los expedientes de una entrada borrada del feed. Devuelve cuántos. */
     public function anular(string $idOriginal, CarbonImmutable $cuando): int
     {
-        $cuando = $cuando->utc();
-
-        return Expediente::query()
-            ->where('id_original', $idOriginal)
-            ->whereNull('anulado_at')
-            ->where('actualizado_en_fuente', '<=', $cuando)
-            ->update(['anulado_at' => $cuando, 'updated_at' => now()]);
+        return $this->marcarAnulados(
+            Expediente::query()->where('id_original', $idOriginal),
+            $cuando,
+            incluyeIgual: true,
+        );
     }
 
     /**
@@ -137,15 +137,27 @@ class Registrador
      */
     public function anularLotesAusentes(string $idOriginal, array $lotesPresentes, CarbonImmutable $actualizado): int
     {
-        $actualizado = $actualizado->utc();
+        $q = Expediente::query()->where('id_original', $idOriginal)->where('lote', '!=', '');
+        if ($lotesPresentes !== []) {
+            $q->whereNotIn('lote', $lotesPresentes);
+        }
 
-        return Expediente::query()
-            ->where('id_original', $idOriginal)
-            ->where('lote', '!=', '')
-            ->whereNotIn('lote', $lotesPresentes)
-            ->whereNull('anulado_at')
-            ->where('actualizado_en_fuente', '<', $actualizado)
-            ->update(['anulado_at' => $actualizado, 'updated_at' => now()]);
+        return $this->marcarAnulados($q, $actualizado, incluyeIgual: false);
+    }
+
+    /**
+     * Anula (o adelanta la fecha de anulación de) los registros cuya información es anterior
+     * a $cuando. La fecha de anulación solo avanza: una anulación más antigua no la retrasa.
+     * Las fechas se pasan como texto con microsegundos y zona para no perder precisión.
+     */
+    private function marcarAnulados(Builder $q, CarbonImmutable $cuando, bool $incluyeIgual): int
+    {
+        $ts = $cuando->utc()->format('Y-m-d H:i:s.uP');
+
+        return $q
+            ->where('actualizado_en_fuente', $incluyeIgual ? '<=' : '<', $ts)
+            ->where(fn ($w) => $w->whereNull('anulado_at')->orWhere('anulado_at', '<', $ts))
+            ->update(['anulado_at' => $ts, 'updated_at' => now()->format('Y-m-d H:i:s.uP')]);
     }
 
     /** @param array{id_plataforma:?string,dir3:?string,nif:?string,nombre:string} $o */

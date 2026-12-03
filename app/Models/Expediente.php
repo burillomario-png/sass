@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\FechasConZona;
+use App\Placsp\ClientePlacsp;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -28,6 +29,12 @@ class Expediente extends Model
             'importe_con_iva' => 'decimal:2',
             'valor_estimado' => 'decimal:2',
         ];
+    }
+
+    /** Enlace al anuncio original solo si apunta a la PLACSP; si no, null (no se enlaza en el correo). */
+    public function enlaceSeguro(): ?string
+    {
+        return $this->enlace && app(ClientePlacsp::class)->permitida($this->enlace) ? $this->enlace : null;
     }
 
     public function organo(): BelongsTo

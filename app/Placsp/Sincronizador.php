@@ -5,6 +5,8 @@ namespace App\Placsp;
 use App\Models\Sincronizacion;
 use App\Models\SincronizacionAvance;
 use Carbon\CarbonImmutable;
+use GuzzleHttp\Psr7\Uri;
+use GuzzleHttp\Psr7\UriResolver;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -141,24 +143,19 @@ class Sincronizador
      */
     private function siguienteUrl(string $href, string $actual): string
     {
-        if (! preg_match('#^[a-z][a-z0-9+.-]*:#i', $href)) {
-            if (! preg_match('#^https?://#i', $actual)) {
-                throw new FuenteNoDisponible("Enlace next relativo ({$href}) en un fichero local: no se puede resolver.");
-            }
-            $p = parse_url($actual);
-            $base = $p['scheme'].'://'.$p['host'].(isset($p['port']) ? ':'.$p['port'] : '');
-            $href = str_starts_with($href, '/')
-                ? $base.$href
-                : $base.preg_replace('#/[^/]*$#', '/', $p['path'] ?? '/').$href;
+        if (! preg_match('#^https?://#i', $actual) && ! preg_match('#^https?://#i', $href)) {
+            throw new FuenteNoDisponible("Enlace next relativo ({$href}) en un fichero local: no se puede resolver.");
         }
 
-        $host = strtolower((string) parse_url($href, PHP_URL_HOST));
-        $scheme = strtolower((string) parse_url($href, PHP_URL_SCHEME));
-        $permitidos = config('licitaciones.placsp.hosts_permitidos');
-        if ($scheme !== 'https' || ! in_array($host, $permitidos, true)) {
-            throw new FuenteNoDisponible("Enlace next no permitido: {$href}");
+        // Resolución RFC 3986 (rutas relativas, solo consulta, //host...).
+        $url = preg_match('#^https?://#i', $actual)
+            ? (string) UriResolver::resolve(new Uri($actual), new Uri($href))
+            : $href;
+
+        if (! $this->cliente->permitida($url)) {
+            throw new FuenteNoDisponible("Enlace next no permitido: {$url}");
         }
 
-        return $href;
+        return $url;
     }
 }

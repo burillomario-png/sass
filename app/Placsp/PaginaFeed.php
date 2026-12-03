@@ -20,7 +20,7 @@ final class PaginaFeed
     ) {}
 
     /**
-     * Lotes publicados en cada entrada con lotes, para anular los que desaparecen.
+     * Lotes publicados en cada entrada (vacío si ya no tiene lotes), para anular los que desaparecen.
      *
      * @return array<string, array{0: list<string>, 1: CarbonImmutable}>
      */
@@ -28,14 +28,12 @@ final class PaginaFeed
     {
         $out = [];
         foreach ($this->registros as $r) {
-            if ($r['lote'] === '') {
-                continue;
-            }
+            // Una entrada sin lotes también cuenta: su lista vacía anula los lotes anteriores.
             $id = $r['id_original'];
             if (! isset($out[$id]) || $r['actualizado_en_fuente']->gt($out[$id][1])) {
                 $out[$id] = [[], $r['actualizado_en_fuente']];
             }
-            if ($r['actualizado_en_fuente']->eq($out[$id][1])) {
+            if ($r['lote'] !== '' && $r['actualizado_en_fuente']->eq($out[$id][1])) {
                 $out[$id][0][] = $r['lote'];
             }
         }

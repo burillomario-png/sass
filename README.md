@@ -16,7 +16,7 @@ Stack: Laravel 13 + PostgreSQL. Angular, lectura de pliegos con IA y conectores 
    **tres importes por separado**: base sin IVA, base con IVA y valor estimado.
 4. Si el anuncio cambia, sube la versión y guarda la anterior en `expediente_versiones`. Si no cambia, no toca nada.
    Las entradas borradas del feed (`at:deleted-entry`) marcan el expediente como anulado, igual que los lotes
-   que desaparecen en una versión más reciente del anuncio. Solo se siguen enlaces `next` de la propia PLACSP.
+   que desaparecen en una versión más reciente del anuncio. Solo se siguen enlaces `next` y redirecciones https a hosts de la PLACSP, y el correo solo enlaza anuncios de la PLACSP.
 5. Si la fuente falla (HTTP ≠ 200, timeout, respuesta que no es un feed), la ejecución queda en `sincronizaciones`
    con `estado = error` y el motivo, el comando sale con código ≠ 0 y **el avance no se mueve**.
    «No se pudo consultar» nunca se registra como «no hay licitaciones».
