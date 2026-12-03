@@ -72,6 +72,12 @@ class Sincronizador
                     }]++;
                 }
 
+                foreach ($pagina->lotesPorEntrada() as $idOriginal => [$lotes, $actualizado]) {
+                    if ($actualizado->gte($desde)) {
+                        $contadores['anulados'] += $this->registrador->anularLotesAusentes($idOriginal, $lotes, $actualizado);
+                    }
+                }
+
                 foreach ($pagina->anulaciones as $a) {
                     if ($a['when']->gte($desde)) {
                         $contadores['anulados'] += $this->registrador->anular($a['ref'], $a['when']);
@@ -82,19 +88,20 @@ class Sincronizador
                     $masReciente = $pagina->masReciente;
                 }
 
-                if ($pagina->masAntigua === null || $pagina->masAntigua->lt($desde)) {
+                // Una página vacía no demuestra nada: se sigue su enlace "next" si lo tiene.
+                if ($pagina->masAntigua !== null && $pagina->masAntigua->lt($desde)) {
                     $ventanaCubierta = true;
                     break;
                 }
 
-                $url = $pagina->siguiente;
+                $url = $pagina->siguiente === null ? null : $this->siguienteUrl($pagina->siguiente, $url);
                 if ($url !== null && isset($visitadas[$url])) {
-                    break; // enlace circular: no hay más páginas reales
+                    throw new FuenteNoDisponible("Paginación circular: {$url} ya se había leído; el avance no se mueve.");
                 }
             }
 
             // Sin más páginas también significa que hemos leído todo lo disponible.
-            $ventanaCubierta = $ventanaCubierta || $url === null || isset($visitadas[$url]);
+            $ventanaCubierta = $ventanaCubierta || $url === null;
 
             $nuevoAvance = $masReciente;
             if ($avance && (! $nuevoAvance || $nuevoAvance->lt($avance->ultimo_avance))) {
@@ -126,5 +133,32 @@ class Sincronizador
         }
 
         return $sync->refresh();
+    }
+
+    /**
+     * Resuelve el enlace "next" contra la página actual y solo admite hosts de la PLACSP:
+     * el contenido del feed no puede hacer que leamos ficheros locales ni otras URL.
+     */
+    private function siguienteUrl(string $href, string $actual): string
+    {
+        if (! preg_match('#^[a-z][a-z0-9+.-]*:#i', $href)) {
+            if (! preg_match('#^https?://#i', $actual)) {
+                throw new FuenteNoDisponible("Enlace next relativo ({$href}) en un fichero local: no se puede resolver.");
+            }
+            $p = parse_url($actual);
+            $base = $p['scheme'].'://'.$p['host'].(isset($p['port']) ? ':'.$p['port'] : '');
+            $href = str_starts_with($href, '/')
+                ? $base.$href
+                : $base.preg_replace('#/[^/]*$#', '/', $p['path'] ?? '/').$href;
+        }
+
+        $host = strtolower((string) parse_url($href, PHP_URL_HOST));
+        $scheme = strtolower((string) parse_url($href, PHP_URL_SCHEME));
+        $permitidos = config('licitaciones.placsp.hosts_permitidos');
+        if ($scheme !== 'https' || ! in_array($host, $permitidos, true)) {
+            throw new FuenteNoDisponible("Enlace next no permitido: {$href}");
+        }
+
+        return $href;
     }
 }

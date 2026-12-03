@@ -41,6 +41,12 @@ class FeedParserTest extends TestCase
         $this->assertSame('2026-11-11', $sanFernando['fecha_primera_publicacion']);
     }
 
+    public function test_un_feed_en_otro_espacio_de_nombres_no_es_valido(): void
+    {
+        $this->expectException(FuenteNoDisponible::class);
+        (new FeedParser)->parse('<feed xmlns="urn:not-atom"/>');
+    }
+
     public function test_html_o_respuesta_vacia_lanzan_fuente_no_disponible(): void
     {
         $this->expectException(FuenteNoDisponible::class);

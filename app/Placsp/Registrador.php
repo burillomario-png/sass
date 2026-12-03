@@ -42,6 +42,10 @@ class Registrador
             if ($exp && $actualizado->lt($exp->actualizado_en_fuente)) {
                 return self::SIN_CAMBIOS;
             }
+            // Una anulación posterior manda: solo una actualización más reciente la revierte.
+            if ($exp?->anulado_at && $actualizado->lte($exp->anulado_at)) {
+                return self::SIN_CAMBIOS;
+            }
 
             $primera = $r['fecha_primera_publicacion'];
             if ($exp?->fecha_primera_publicacion) {
@@ -123,6 +127,25 @@ class Registrador
             ->whereNull('anulado_at')
             ->where('actualizado_en_fuente', '<=', $cuando)
             ->update(['anulado_at' => $cuando, 'updated_at' => now()]);
+    }
+
+    /**
+     * Si una versión más reciente de la entrada publica menos lotes, los lotes que ya
+     * no aparecen se marcan como anulados (no se borran: se conserva su historial).
+     *
+     * @param  list<string>  $lotesPresentes
+     */
+    public function anularLotesAusentes(string $idOriginal, array $lotesPresentes, CarbonImmutable $actualizado): int
+    {
+        $actualizado = $actualizado->utc();
+
+        return Expediente::query()
+            ->where('id_original', $idOriginal)
+            ->where('lote', '!=', '')
+            ->whereNotIn('lote', $lotesPresentes)
+            ->whereNull('anulado_at')
+            ->where('actualizado_en_fuente', '<', $actualizado)
+            ->update(['anulado_at' => $actualizado, 'updated_at' => now()]);
     }
 
     /** @param array{id_plataforma:?string,dir3:?string,nif:?string,nombre:string} $o */

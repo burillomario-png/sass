@@ -30,7 +30,7 @@ class ClientePlacsp
             throw new FuenteNoDisponible("No se pudo conectar con la PLACSP ({$url}): {$e->getMessage()}", 0, $e);
         }
 
-        if (! $resp->successful()) {
+        if ($resp->status() !== 200) {
             throw new FuenteNoDisponible("La PLACSP respondió HTTP {$resp->status()} para {$url}");
         }
 

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Avisos\Notificador;
 use App\Mail\AvisosLicitaciones;
 use App\Models\Aviso;
 use App\Models\Cliente;
@@ -12,6 +13,7 @@ use App\Support\Importe;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Tests\Support\FeedPlacsp;
@@ -255,6 +257,136 @@ class SincronizarLicitacionesTest extends TestCase
 
         $this->assertNotNull(Expediente::where('numero', 'REUS-2026-001')->first()->anulado_at);
         $this->assertSame(1, Sincronizacion::latest('id')->first()->anulados);
+    }
+
+    public function test_pagina_intermedia_vacia_sigue_el_enlace_next(): void
+    {
+        $p2 = 'https://contrataciondelestado.es/sindicacion/sindicacion_643/vacia.atom';
+        $this->respuestas = [
+            FeedPlacsp::URL => [FeedPlacsp::pagina([], $p2), 200],
+            $p2 => [FeedPlacsp::pagina([FeedPlacsp::reus()]), 200],
+        ];
+
+        $this->artisan('licitaciones:sincronizar', ['--sin-avisos' => true])->assertSuccessful();
+
+        $this->assertSame(2, Sincronizacion::sole()->paginas);
+        $this->assertDatabaseHas('expedientes', ['numero' => 'REUS-2026-001']);
+    }
+
+    public function test_enlace_next_relativo_se_resuelve_contra_la_pagina_actual(): void
+    {
+        $this->respuestas = [
+            FeedPlacsp::URL => [FeedPlacsp::pagina([FeedPlacsp::reus()], 'pagina2.atom'), 200],
+            'https://contrataciondelsectorpublico.gob.es/sindicacion/sindicacion_643/pagina2.atom' => [FeedPlacsp::pagina([FeedPlacsp::barcelona()]), 200],
+        ];
+
+        $this->artisan('licitaciones:sincronizar', ['--sin-avisos' => true])->assertSuccessful();
+
+        $this->assertSame(2, Expediente::count());
+    }
+
+    public function test_paginacion_circular_o_a_otro_host_es_un_error_y_no_avanza(): void
+    {
+        foreach ([FeedPlacsp::URL, 'https://otro-sitio.example/feed.atom', 'file:///etc/passwd'] as $next) {
+            $this->respuestas = [FeedPlacsp::URL => [FeedPlacsp::pagina([FeedPlacsp::reus()], $next), 200]];
+            $this->artisan('licitaciones:sincronizar', ['--sin-avisos' => true])->assertFailed();
+            $this->assertSame('error', Sincronizacion::latest('id')->first()->estado, $next);
+        }
+        $this->assertDatabaseCount('sincronizacion_avances', 0);
+    }
+
+    public function test_un_http_206_no_se_acepta(): void
+    {
+        $this->respuestas = [FeedPlacsp::URL => [FeedPlacsp::pagina([FeedPlacsp::reus()]), 206]];
+
+        $this->artisan('licitaciones:sincronizar')->assertFailed();
+
+        $this->assertStringContainsString('HTTP 206', Sincronizacion::sole()->error);
+    }
+
+    public function test_una_entrada_anterior_a_la_anulacion_no_la_revierte(): void
+    {
+        $ref = 'https://contrataciondelestado.es/sindicacion/licitacionesPerfilContratante/30000001';
+        $this->respuestas = [FeedPlacsp::URL => [FeedPlacsp::pagina([
+            FeedPlacsp::reus(['updated' => '2026-12-01T10:00:00.000+01:00']),
+        ]), 200]];
+        $this->artisan('licitaciones:sincronizar', ['--sin-avisos' => true])->assertSuccessful();
+
+        // Anulación del día 3 y, en la misma página, una versión modificada del día 2.
+        $this->respuestas = [FeedPlacsp::URL => [FeedPlacsp::pagina([
+            FeedPlacsp::reus(['updated' => '2026-12-02T10:00:00.000+01:00', 'sin_iva' => '29000.00']),
+        ], null, [['ref' => $ref, 'when' => '2026-12-03T07:00:00.000+01:00']]), 200]];
+        $this->artisan('licitaciones:sincronizar', ['--sin-avisos' => true])->assertSuccessful();
+        $this->artisan('licitaciones:sincronizar', ['--sin-avisos' => true])->assertSuccessful();
+
+        $this->assertNotNull(Expediente::where('numero', 'REUS-2026-001')->sole()->anulado_at);
+    }
+
+    public function test_los_lotes_que_desaparecen_en_una_version_nueva_se_anulan(): void
+    {
+        $base = [
+            'id' => '30000003', 'numero' => '2026/00088S', 'organo' => 'IMSERSO Cádiz', 'id_plataforma' => '10000370040801',
+            'titulo' => 'Tres lotes', 'cierre' => '2026-12-15 09:00:00', 'publicaciones' => ['2026-11-30'],
+        ];
+        $lotes = [
+            ['id' => '1', 'titulo' => 'A', 'sin_iva' => '1000.00', 'con_iva' => '1210.00'],
+            ['id' => '2', 'titulo' => 'B', 'sin_iva' => '2000.00', 'con_iva' => '2420.00'],
+        ];
+        $this->respuestas = [FeedPlacsp::URL => [FeedPlacsp::pagina([
+            FeedPlacsp::entrada($base + ['updated' => '2026-12-01T10:00:00.000+01:00', 'lotes' => $lotes]),
+        ]), 200]];
+        $this->artisan('licitaciones:sincronizar', ['--sin-avisos' => true])->assertSuccessful();
+
+        $this->respuestas = [FeedPlacsp::URL => [FeedPlacsp::pagina([
+            FeedPlacsp::entrada($base + ['updated' => '2026-12-02T10:00:00.000+01:00', 'lotes' => [$lotes[0]]]),
+        ]), 200]];
+        $this->artisan('licitaciones:sincronizar', ['--sin-avisos' => true])->assertSuccessful();
+
+        $this->assertNull(Expediente::where('lote', '1')->sole()->anulado_at);
+        $this->assertNotNull(Expediente::where('lote', '2')->sole()->anulado_at);
+    }
+
+    public function test_se_conservan_las_fracciones_de_segundo_de_la_fuente(): void
+    {
+        $this->respuestas = [FeedPlacsp::URL => [FeedPlacsp::pagina([
+            FeedPlacsp::reus(['updated' => '2026-12-02T12:00:00.600+01:00', 'sin_iva' => '30000.00']),
+            FeedPlacsp::reus(['updated' => '2026-12-02T12:00:00.500+01:00']),
+        ]), 200]];
+
+        $this->artisan('licitaciones:sincronizar', ['--sin-avisos' => true])->assertSuccessful();
+
+        $reus = Expediente::where('numero', 'REUS-2026-001')->sole();
+        $this->assertSame('30000.00', $reus->importe_sin_iva);
+        $this->assertSame(600, (int) $reus->actualizado_en_fuente->format('v'));
+    }
+
+    public function test_un_aviso_pendiente_de_un_expediente_anulado_no_se_envia(): void
+    {
+        // Simula un envío fallido: los avisos se generan pero quedan sin enviar.
+        $this->feed();
+        $this->artisan('licitaciones:sincronizar', ['--sin-avisos' => true])->assertSuccessful();
+        app(Notificador::class)->generar();
+        $this->assertSame(4, Aviso::whereNull('enviado_at')->count());
+
+        Expediente::where('numero', 'REUS-2026-001')->update(['anulado_at' => now()]);
+        $this->artisan('licitaciones:sincronizar')->assertSuccessful();
+
+        Mail::assertSent(AvisosLicitaciones::class, fn ($m) => $m->avisos->count() === 3
+            && ! $m->avisos->contains(fn ($a) => $a->expediente->numero === 'REUS-2026-001'));
+    }
+
+    public function test_no_se_lanzan_dos_sincronizaciones_a_la_vez(): void
+    {
+        $this->feed();
+        $lock = Cache::lock('licitaciones:sincronizar', 60);
+        $lock->get();
+
+        $this->artisan('licitaciones:sincronizar')
+            ->expectsOutputToContain('Ya hay una sincronización en curso')
+            ->assertFailed();
+
+        $lock->release();
+        $this->assertDatabaseCount('sincronizaciones', 0);
     }
 
     public function test_el_scheduler_lanza_la_sincronizacion_cada_dia(): void

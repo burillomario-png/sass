@@ -7,6 +7,8 @@ return [
             'PLACSP_PERFILES_URL',
             'https://contrataciondelsectorpublico.gob.es/sindicacion/sindicacion_643/licitacionesPerfilesContratanteCompleto3.atom'
         ),
+        // Hosts a los que se permite seguir los enlaces "next" del feed.
+        'hosts_permitidos' => ['contrataciondelsectorpublico.gob.es', 'contrataciondelestado.es'],
         'timeout' => (int) env('PLACSP_TIMEOUT', 60),
         'reintentos' => (int) env('PLACSP_REINTENTOS', 3),
     ],

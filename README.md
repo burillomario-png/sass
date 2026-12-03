@@ -15,12 +15,16 @@ Stack: Laravel 13 + PostgreSQL. Angular, lectura de pliegos con IA y conectores 
    Campos: órgano, número, lote, CPV (principal y lista), fecha de primera publicación, cierre de ofertas y
    **tres importes por separado**: base sin IVA, base con IVA y valor estimado.
 4. Si el anuncio cambia, sube la versión y guarda la anterior en `expediente_versiones`. Si no cambia, no toca nada.
-   Las entradas borradas del feed (`at:deleted-entry`) marcan el expediente como anulado.
+   Las entradas borradas del feed (`at:deleted-entry`) marcan el expediente como anulado, igual que los lotes
+   que desaparecen en una versión más reciente del anuncio. Solo se siguen enlaces `next` de la propia PLACSP.
 5. Si la fuente falla (HTTP ≠ 200, timeout, respuesta que no es un feed), la ejecución queda en `sincronizaciones`
    con `estado = error` y el motivo, el comando sale con código ≠ 0 y **el avance no se mueve**.
    «No se pudo consultar» nunca se registra como «no hay licitaciones».
 6. Genera avisos por **cliente + expediente + evento** (`nueva`, `modificada:vN`) con una restricción única,
-   y envía un solo correo por cliente con los pendientes. Repetir la ejecución no duplica avisos ni correos.
+   y envía un solo correo por cliente con los pendientes. Repetir la ejecución no duplica avisos, y un bloqueo
+   impide que dos ejecuciones (programada o manual) envíen a la vez. Límite conocido: si el correo sale pero
+   falla justo después la escritura de `enviado_at` en la base de datos, la siguiente ejecución lo reenviará.
+   Antes de enviar se revalida que el expediente siga publicado, abierto y sin anular, y que el cliente esté activo.
 
 El filtro «menos de 70.000 € sin IVA» lo decide el código (`Filtro::cumple`), comparando céntimos enteros
 contra la base **sin IVA**.

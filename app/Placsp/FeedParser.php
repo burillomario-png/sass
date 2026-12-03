@@ -36,7 +36,7 @@ final class FeedParser
         libxml_clear_errors();
         libxml_use_internal_errors($prev);
 
-        if (! $ok || $doc->documentElement?->localName !== 'feed') {
+        if (! $ok || $doc->documentElement?->localName !== 'feed' || $doc->documentElement->namespaceURI !== self::NS['atom']) {
             $detalle = $errores ? trim($errores[0]->message) : 'la respuesta no es un feed Atom';
             throw new FuenteNoDisponible("Respuesta de la PLACSP no válida: {$detalle}");
         }

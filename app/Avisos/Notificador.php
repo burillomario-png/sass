@@ -87,7 +87,13 @@ class Notificador
     {
         $enviados = 0;
 
+        // Se revalida en el momento del envío: si el expediente se anuló, cerró o dejó de estar
+        // publicado, o el cliente está inactivo, el aviso no se envía (queda sin marcar).
         $porCliente = Aviso::query()->whereNull('enviado_at')
+            ->whereHas('cliente', fn ($q) => $q->where('activo', true))
+            ->whereHas('expediente', fn ($q) => $q->whereNull('anulado_at')
+                ->where('estado', 'PUB')
+                ->where(fn ($q) => $q->whereNull('fecha_cierre')->orWhere('fecha_cierre', '>', now())))
             ->with(['expediente.organo', 'cliente'])
             ->orderBy('id')
             ->get()

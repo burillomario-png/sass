@@ -18,4 +18,28 @@ final class PaginaFeed
         public readonly ?CarbonImmutable $masAntigua,
         public readonly ?CarbonImmutable $masReciente,
     ) {}
+
+    /**
+     * Lotes publicados en cada entrada con lotes, para anular los que desaparecen.
+     *
+     * @return array<string, array{0: list<string>, 1: CarbonImmutable}>
+     */
+    public function lotesPorEntrada(): array
+    {
+        $out = [];
+        foreach ($this->registros as $r) {
+            if ($r['lote'] === '') {
+                continue;
+            }
+            $id = $r['id_original'];
+            if (! isset($out[$id]) || $r['actualizado_en_fuente']->gt($out[$id][1])) {
+                $out[$id] = [[], $r['actualizado_en_fuente']];
+            }
+            if ($r['actualizado_en_fuente']->eq($out[$id][1])) {
+                $out[$id][0][] = $r['lote'];
+            }
+        }
+
+        return $out;
+    }
 }
