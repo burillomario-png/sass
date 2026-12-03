@@ -456,6 +456,22 @@ class SincronizarLicitacionesTest extends TestCase
         Mail::assertSent(AvisosLicitaciones::class, fn ($m) => $m->avisos->count() === 3);
     }
 
+    public function test_si_otro_proceso_esta_enviando_no_se_envia_dos_veces(): void
+    {
+        // Caso del bloqueo largo caducado: el envío tiene su propio bloqueo.
+        $this->feed();
+        $envio = Cache::lock('licitaciones:enviar-avisos', 60);
+        $envio->get();
+
+        $this->artisan('licitaciones:sincronizar')->assertSuccessful();
+        Mail::assertNothingSent();
+        $this->assertSame(4, Aviso::whereNull('enviado_at')->count());
+
+        $envio->release();
+        $this->artisan('licitaciones:sincronizar')->assertSuccessful();
+        Mail::assertSent(AvisosLicitaciones::class, 1);
+    }
+
     public function test_el_scheduler_lanza_la_sincronizacion_cada_dia(): void
     {
         $this->artisan('schedule:list')

@@ -6,6 +6,7 @@ use App\Mail\AvisosLicitaciones;
 use App\Models\Aviso;
 use App\Models\Cliente;
 use App\Models\Expediente;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Throwable;
@@ -84,6 +85,25 @@ class Notificador
     }
 
     public function enviarPendientes(): int
+    {
+        // Bloqueo propio y recién adquirido para la fase de envío (corta). Así, aunque el
+        // bloqueo largo del comando caducase en una importación muy lenta, dos procesos
+        // nunca envían los mismos avisos a la vez.
+        $lock = Cache::lock('licitaciones:enviar-avisos', 30 * 60);
+        if (! $lock->get()) {
+            Log::warning('Otro proceso está enviando avisos; este no envía nada.');
+
+            return 0;
+        }
+
+        try {
+            return $this->enviarConBloqueo();
+        } finally {
+            $lock->release();
+        }
+    }
+
+    private function enviarConBloqueo(): int
     {
         $enviados = 0;
 
