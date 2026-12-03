@@ -38,6 +38,10 @@ php artisan licitaciones:sincronizar --url=volcado.atom     # empieza por un fic
 php artisan licitaciones:estado                             # últimas ejecuciones y último avance
 ```
 
+Las recargas con `--url`, o con un `--desde` posterior al que usaría la ejecución diaria, importan datos pero no
+mueven el último avance. El avance nunca retrocede ni pasa de la hora actual, y se guarda en la misma transacción que
+el estado de la ejecución.
+
 ## Puesta en marcha
 
 ```bash

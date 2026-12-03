@@ -7,6 +7,7 @@ use App\Models\SincronizacionAvance;
 use Carbon\CarbonImmutable;
 use GuzzleHttp\Psr7\Uri;
 use GuzzleHttp\Psr7\UriResolver;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -30,9 +31,13 @@ class Sincronizador
     public function ejecutar(?CarbonImmutable $desdeForzado = null, ?int $maxPaginas = null, ?string $urlInicio = null): Sincronizacion
     {
         $avance = SincronizacionAvance::where('fuente', self::FUENTE)->first();
-        $desde = $desdeForzado ?? ($avance
+        $desdeProgramado = $avance
             ? CarbonImmutable::parse($avance->ultimo_avance)->subDays(config('licitaciones.solape_dias'))
-            : CarbonImmutable::now()->subDays(config('licitaciones.dias_iniciales')));
+            : CarbonImmutable::now()->subDays(config('licitaciones.dias_iniciales'));
+        $desde = $desdeForzado ?? $desdeProgramado;
+        // Una recarga desde otro fichero o desde una fecha posterior a la que usaría la
+        // ejecución diaria no demuestra que se haya cubierto su ventana: no mueve el avance.
+        $puedeAvanzar = $urlInicio === null && $desde->lte($desdeProgramado);
         $maxPaginas ??= config('licitaciones.max_paginas');
 
         $sync = Sincronizacion::create([
@@ -105,19 +110,27 @@ class Sincronizador
             // Sin más páginas también significa que hemos leído todo lo disponible.
             $ventanaCubierta = $ventanaCubierta || $url === null;
 
-            $nuevoAvance = $masReciente;
-            if ($avance && (! $nuevoAvance || $nuevoAvance->lt($avance->ultimo_avance))) {
-                $nuevoAvance = CarbonImmutable::parse($avance->ultimo_avance);
-            }
-            if ($ventanaCubierta && $nuevoAvance) {
-                SincronizacionAvance::updateOrCreate(['fuente' => self::FUENTE], ['ultimo_avance' => $nuevoAvance]);
+            // Una fecha futura en el feed no puede adelantar el avance más allá de ahora.
+            if ($masReciente && $masReciente->gt(CarbonImmutable::now())) {
+                $masReciente = CarbonImmutable::now();
             }
 
-            $sync->update($contadores + [
-                'estado' => 'ok',
-                'avance' => $nuevoAvance,
-                'finalizada_at' => now(),
-            ]);
+            // Avance y estado de la ejecución se guardan juntos. El avance solo crece:
+            // se relee bajo bloqueo por si otro proceso lo movió mientras tanto.
+            DB::transaction(function () use ($sync, $contadores, $masReciente, $ventanaCubierta, $puedeAvanzar) {
+                $actual = SincronizacionAvance::where('fuente', self::FUENTE)->lockForUpdate()->first();
+                $nuevoAvance = $actual ? CarbonImmutable::parse($actual->ultimo_avance) : null;
+                if ($ventanaCubierta && $puedeAvanzar && $masReciente && (! $nuevoAvance || $masReciente->gt($nuevoAvance))) {
+                    $nuevoAvance = $masReciente;
+                    SincronizacionAvance::updateOrCreate(['fuente' => self::FUENTE], ['ultimo_avance' => $nuevoAvance]);
+                }
+
+                $sync->update($contadores + [
+                    'estado' => 'ok',
+                    'avance' => $nuevoAvance,
+                    'finalizada_at' => now(),
+                ]);
+            });
 
             Log::info('licitaciones:sincronizar correcta', ['id' => $sync->id] + $contadores);
         } catch (Throwable $e) {

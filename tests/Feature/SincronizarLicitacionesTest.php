@@ -472,6 +472,29 @@ class SincronizarLicitacionesTest extends TestCase
         Mail::assertSent(AvisosLicitaciones::class, 1);
     }
 
+    public function test_una_recarga_parcial_o_desde_fichero_no_mueve_el_avance_diario(): void
+    {
+        SincronizacionAvance::create(['fuente' => 'placsp_perfiles', 'ultimo_avance' => Carbon::parse('2026-11-28 10:00:00', 'Europe/Madrid')]);
+        $antes = SincronizacionAvance::sole()->ultimo_avance;
+        $this->feed();
+
+        $this->artisan('licitaciones:sincronizar', ['--desde' => '2026-12-02', '--sin-avisos' => true])->assertSuccessful();
+        $this->artisan('licitaciones:sincronizar', ['--url' => base_path('tests/Fixtures/placsp_muestra_real.atom'), '--max-paginas' => 1, '--sin-avisos' => true]);
+
+        $this->assertEquals($antes, SincronizacionAvance::sole()->ultimo_avance);
+    }
+
+    public function test_una_fecha_futura_en_el_feed_no_adelanta_el_avance_mas_alla_de_ahora(): void
+    {
+        $this->respuestas = [FeedPlacsp::URL => [FeedPlacsp::pagina([
+            FeedPlacsp::reus(['updated' => '2027-06-01T10:00:00.000+02:00']),
+        ]), 200]];
+
+        $this->artisan('licitaciones:sincronizar', ['--sin-avisos' => true])->assertSuccessful();
+
+        $this->assertTrue(SincronizacionAvance::sole()->ultimo_avance->lte(now()));
+    }
+
     public function test_el_scheduler_lanza_la_sincronizacion_cada_dia(): void
     {
         $this->artisan('schedule:list')
